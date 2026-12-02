@@ -1,173 +1,236 @@
 # Insurance Fraud Agents
 
-Multi-agent system that audits car insurance claims using three kinds of evidence: **the photo**, **the written report** and **the policy/claim data**. A rule-based decision layer combines them and answers `NORMAL`, `REVIEW` or `INSUFFICIENT_EVIDENCE`, always with an explanation a human reviewer can read.
+A multi-agent system that audits car insurance claims by combining three independent sources of evidence: the **damage photo**, the **written claim report** and the **structured claim data**. A deterministic decision layer merges the evidence and returns `NORMAL`, `REVIEW` or `INSUFFICIENT_EVIDENCE`, together with the reasons behind the decision.
 
-> Project 7: Decentralised Insurance Fraud Detection (Kaggle: Car Insurance Claim Fraud Detection + Vehicle Damage Image Dataset).
+The system is designed as a **triage tool**: it prioritises claims for human review and does not make final fraud determinations.
 
----
+## Contents
 
-## How it works
+- [Architecture](#architecture)
+- [Quickstart](#quickstart)
+- [Usage](#usage)
+- [Models and results](#models-and-results)
+- [Decision rules](#decision-rules)
+- [Project structure](#project-structure)
+- [Configuration](#configuration)
+- [Limitations](#limitations)
+- [Troubleshooting](#troubleshooting)
 
-```
-                 +--------------+
- photo  -------> | ImageAgent   |  CNN (MobileNetV2)      -> damage severity (minor / moderate / severe)
-                 +--------------+
- report -------> | TextAgent    |  local LLM (Ollama)     -> claimed severity + red flags (JSON)
-                 +--------------+
- claim data ---> | TabularAgent |  Random Forest          -> fraud probability
-                 +--------------+
-                        |  (messages written to a shared Blackboard)
-                        v
-                 +--------------+
-                 | decide()     |  deterministic rules, no LLM
-                 +--------------+
-                        |
-                        v
-        NORMAL  |  REVIEW  |  INSUFFICIENT_EVIDENCE   (+ flags, notes, full evidence)
-```
+## Architecture
 
-**Design rules**
-
-- Every agent returns an `unavailable` message with the reason if anything is missing or fails. Nothing is ever invented.
-- The decision layer is plain Python: same input, same decision, every time.
-- The Random Forest is the only model trained on real fraud labels, so it is the only one that can trigger a `REVIEW` alone.
-- Photo and report are compared: a gap of 2 severity levels (e.g. report says *minor*, photo shows *severe*) raises a flag. A gap of 1 level is only a note, because the CNN confuses neighbouring levels often.
-- Red flags written by the LLM are shown to the reviewer but never decide anything (small local models can hallucinate).
-- The claim text is treated as untrusted input (prompt-injection safe prompt).
-
-## Project structure
-
-```
-insurance-fraud-agents/
-├── demo.py                    # analyse one claim from the command line
-├── requirements.txt
-├── src/
-│   ├── pipeline.py            # Claim dataclass + analyze_claim()
-│   ├── agents/
-│   │   ├── base.py            # AgentMessage, Blackboard
-│   │   ├── evidence.py        # ImageAgent, TextAgent, TabularAgent
-│   │   └── decision.py        # rule-based decision layer
-│   └── models/
-│       ├── train_tabular.py   # trains the Random Forest
-│       └── train_cnn.py       # trains the MobileNetV2 severity model
-├── models/                    # trained models (tracked with Git LFS)
-│   ├── rf_pipeline.pkl
-│   ├── rf_threshold.json
-│   └── cnn_severity.pt
-├── reports/                   # metrics of each model (JSON)
-├── tests/test_pipeline.py     # 15 tests, no model files or Ollama needed
-└── data/raw/                  # datasets (NOT in Git, see below)
-    ├── tabular/fraud_oracle.csv
-    ├── images/data3a/{training,validation}/{01-minor,02-moderate,03-severe}
-    └── text/{train,test}_claims.csv
+```mermaid
+flowchart LR
+    P[Damage photo] --> IA[Image agent<br/>MobileNetV2 CNN]
+    R[Claim report] --> TA[Text agent<br/>local LLM via Ollama]
+    D[Claim data] --> DA[Tabular agent<br/>Random Forest]
+    IA --> B[(Blackboard)]
+    TA --> B
+    DA --> B
+    B --> DL[Decision layer<br/>deterministic rules]
+    DL --> O[NORMAL / REVIEW /<br/>INSUFFICIENT_EVIDENCE]
 ```
 
-## Installation
+| Agent | Input | Model | Output |
+|---|---|---|---|
+| Image | Photo of the vehicle | MobileNetV2 (transfer learning) | Damage severity: minor, moderate or severe, with class probabilities |
+| Text | Free-text claim report | Local LLM (`qwen2.5:3b` via Ollama) | Claimed severity and any red flags, as validated JSON |
+| Tabular | 32 policy and claim fields | Random Forest | Fraud probability |
 
-Requirements: Python 3.10+, [Git LFS](https://git-lfs.com), [Ollama](https://ollama.com) (only for the text agent).
+Design principles:
 
-```powershell
+- **Fail safe.** An agent that cannot run returns an `unavailable` status with the reason. No value is ever fabricated, and the decision layer reports what is missing.
+- **Deterministic decisions.** The final decision is plain Python with no LLM involved: the same input always produces the same output.
+- **Explainable evidence.** Every decision includes flags, notes and the full per-agent evidence as JSON.
+- **Untrusted text.** The claim report is treated as untrusted input, and the LLM prompt instructs the model never to follow instructions found inside it.
+
+## Quickstart
+
+Requirements: Python 3.10 or later, [Git LFS](https://git-lfs.com) and, for the text agent, [Ollama](https://ollama.com).
+
+```bash
 git clone https://github.com/Guerd-Soumia/insurance-fraud-agents.git
 cd insurance-fraud-agents
-git lfs pull                       # downloads the real model files
+git lfs pull
 
 python -m venv .venv
-.venv\Scripts\Activate.ps1
+source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
-ollama pull qwen2.5:3b             # model used by the text agent
+ollama pull qwen2.5:3b
+python -m pytest -q                # 15 tests, no models or Ollama required
 ```
 
-Linux / macOS: activate with `source .venv/bin/activate`.
+`requirements.txt` pins the exact versions used during development (Python 3.14, Windows).
 
-## Data
+### Data
 
-The datasets are not stored in Git (see `.gitignore`). Download them from Kaggle and place them like this:
+The datasets are not stored in the repository. Download them from Kaggle and place them as follows:
 
-| Data | Used by | Location |
+| Dataset | Used for | Location |
 |---|---|---|
-| Car insurance claims (`fraud_oracle.csv`, 15 420 rows, 6% fraud) | Random Forest | `data/raw/tabular/` |
-| Car damage images (3 severity classes, 1 383 train / 248 validation) | CNN | `data/raw/images/data3a/` |
-| Claim text reports (`train_claims.csv`, `test_claims.csv`) | available for text experiments | `data/raw/text/` |
+| Car insurance claims (`fraud_oracle.csv`, 15,420 rows, 6.0% fraud) | Tabular model | `data/raw/tabular/` |
+| Vehicle damage severity images (1,383 train / 248 validation) | Image model | `data/raw/images/data3a/` |
+| Claim text reports (`train_claims.csv`, 674 rows, 73 fraud) | Text baseline | `data/raw/text/` |
+
+Trained models are included in the repository (tracked with Git LFS), so the datasets are only needed to retrain.
 
 ## Usage
 
-### Analyse a claim
+### Command line
 
-```powershell
-python demo.py --image "data/raw/images/data3a/validation/03-severe/<file>.JPEG" `
-               --description "The car was completely crushed in a head-on collision."
+The demo ships with three scenarios:
+
+```bash
+# Consistent claim: low-risk data, minor photo, minor report
+python demo.py --case normal --image data/raw/images/data3a/validation/01-minor/0003.JPEG \
+               --description "Small dent on the rear bumper."
+
+# Suspicious claim: report says minor, photo shows severe, high-risk data
+python demo.py --case review --image <path to a severe-damage photo> \
+               --description "Just a tiny scratch on the bumper."
+
+# No evidence supplied
+python demo.py --case insufficient
 ```
 
-Output: the decision, the flags, a one-line summary per agent and the full JSON.
+Example output:
 
-The demo uses a fixed sample row of claim data (`SAMPLE_TABULAR` in `demo.py`). That sample scores about 23.5%, just above the 23% threshold, so the demo returns `REVIEW`. Edit the sample values to see a `NORMAL` case.
+```
+DECISION: REVIEW
+Flags:
+  - tabular fraud probability 23.5% reaches the threshold 23%
+  - report claims minor damage but the photo shows severe
 
-### From Python
+Evidence:
+  image    [ok] photo shows severe damage (confidence 94%)
+  text     [ok] report claims minor damage
+  tabular  [ok] fraud probability 23.5% (threshold 23%)
+```
+
+Add `--json` to print the complete structured result.
+
+### Python API
 
 ```python
 from src.pipeline import Claim, analyze_claim
 
-claim = Claim("C-001", "Small dent on the rear bumper.", "photo.jpg", {...})  # 32 tabular features
+claim = Claim(
+    claim_id="C-001",
+    description="Small dent on the rear bumper.",
+    image_path="photo.jpg",
+    tabular_features={...},          # the claim fields of fraud_oracle.csv, minus the target and policy number
+)
 result = analyze_claim(claim)
-print(result["decision"], result["flags"])
+
+print(result["decision"])            # NORMAL | REVIEW | INSUFFICIENT_EVIDENCE
+print(result["flags"], result["notes"], result["missing"])
 ```
 
-### Retrain the models
+### Retraining
 
-```powershell
-python src/models/train_tabular.py          # ~1 min
-python src/models/train_cnn.py --smoke      # quick check of the setup
-python src/models/train_cnn.py              # full training, 6 epochs (~16 min on CPU)
+```bash
+python src/models/train_tabular.py   # Random Forest, about 1 minute
+python src/models/train_cnn.py       # MobileNetV2, 6 epochs, about 16 minutes on CPU
+python src/models/train_text.py      # text baseline, repeated cross-validation
 ```
 
-### Tests
+## Models and results
 
-```powershell
-python -m pytest -q
-```
+### Tabular fraud model: Random Forest
 
-## Results
-
-**Tabular fraud model: Random Forest** (20% stratified test set, 3 084 claims, threshold chosen by cross-validation on the train set only, F2 score to favour recall)
+Stratified 80/20 split (12,336 train / 3,084 test). The decision threshold was selected by 5-fold cross-validation on the training set only, maximising the F2 score to favour recall.
 
 | Metric | Value |
 |---|---|
 | ROC-AUC | 0.836 |
-| PR-AUC | 0.235 (random baseline 0.06) |
-| Recall | 0.924 (171 of 185 frauds found) |
+| PR-AUC | 0.235 (random baseline: 0.060) |
+| Recall | 0.924 (171 of 185 fraudulent claims) |
 | Precision | 0.133 |
+| Threshold | 0.23 |
 
-The model catches almost all frauds but also flags many honest claims (1 117 false positives). This is a deliberate trade-off: it is a **triage tool that decides which claims a human should look at**, not an automatic accuser.
+The model is tuned for recall: it finds most fraudulent claims at the cost of many false alarms (1,117 of 2,899 legitimate claims flagged). This is acceptable for triage, where a human reviews every flagged claim, but not for automatic rejection.
 
-**Damage severity CNN: MobileNetV2 (transfer learning)**, 6 epochs, validation set of 248 images
+### Image model: MobileNetV2
 
-| Class | Precision | Recall | F1 |
-|---|---|---|---|
-| minor | 0.86 | 0.82 | 0.84 |
-| moderate | 0.52 | 0.67 | 0.58 |
-| severe | 0.78 | 0.64 | 0.70 |
-| **accuracy** | | | **0.71** |
+Fine-tuned for 6 epochs and evaluated on the 248-image validation set.
 
-Most errors are between neighbouring classes (e.g. 33 severe photos predicted as moderate), which is why the decision layer only flags gaps of 2 levels.
+| Class | Precision | Recall | F1 | Support |
+|---|---|---|---|---|
+| Minor | 0.86 | 0.82 | 0.84 | 82 |
+| Moderate | 0.52 | 0.67 | 0.58 | 75 |
+| Severe | 0.78 | 0.64 | 0.70 | 91 |
+| **Accuracy** | | | **0.71** | 248 |
 
-## Limitations (please read)
+Most errors occur between neighbouring classes (for example, 33 severe photos predicted as moderate). The decision layer accounts for this by only flagging photo and report disagreements of two levels or more.
 
-- **The combined decision has no measured accuracy.** No public dataset links claim text, photo and policy data for the same claim, so the rules in `decision.py` are design choices, not a trained model.
-- The CNN is trained on only ~1 400 images and reaches 71% accuracy; the *moderate* class is the weakest.
-- The text agent depends on a small local LLM (`qwen2.5:3b`). It can misread a report; that is why its red flags are informational only.
-- The tabular dataset is a known benchmark with a low fraud rate and limited signal (PR-AUC 0.23). Do not use these results as proof of real-world performance.
-- This is an academic project, not a production system. Real fraud decisions must stay with a human.
+### Text model: Naive Bayes baseline
+
+A TF-IDF and Naive Bayes classifier was evaluated with 5x5 repeated stratified cross-validation on the 674 training reports. The provided `test_claims.csv` contains no fraudulent claims, so it cannot be used for evaluation.
+
+| Model | ROC-AUC | PR-AUC |
+|---|---|---|
+| Naive Bayes | 0.449 (± 0.084) | 0.126 (± 0.038) |
+| Random baseline | 0.500 | 0.108 |
+
+The report text carries no usable fraud signal in this dataset: performance is at the random baseline. The Naive Bayes model is therefore **not** part of the decision rules. The text agent instead uses an LLM to extract the claimed damage severity, which is cross-checked against the photo.
+
+## Decision rules
+
+The decision layer (`src/agents/decision.py`) applies three rules:
+
+| Rule | Behaviour |
+|---|---|
+| Tabular probability | If the fraud probability reaches the saved threshold, add a flag. The Random Forest is the only model trained on real fraud labels. |
+| Photo and report agreement | If claimed and observed severity differ by two levels or more, add a flag. A one-level difference is recorded as a note only. |
+| LLM red flags | Shown to the reviewer as notes and never used to decide, because small language models can invent them. |
+
+The outcome is `REVIEW` if there is at least one flag, `NORMAL` if the tabular model ran and found none, and `INSUFFICIENT_EVIDENCE` otherwise.
+
+## Project structure
+
+```
+.
+├── demo.py                      Command-line demo with three scenarios
+├── requirements.txt
+├── src/
+│   ├── pipeline.py              Claim dataclass and analyze_claim()
+│   ├── agents/
+│   │   ├── base.py              AgentMessage and Blackboard
+│   │   ├── evidence.py          Image, text and tabular agents
+│   │   └── decision.py          Rule-based decision layer
+│   └── models/
+│       ├── train_tabular.py     Random Forest training
+│       ├── train_cnn.py         MobileNetV2 training
+│       └── train_text.py        Text baseline and cross-validation
+├── models/                      Trained models (Git LFS)
+├── reports/                     Metrics for each model (JSON)
+├── tests/test_pipeline.py       Unit tests for agents and decision rules
+└── data/raw/                    Datasets (not tracked)
+```
 
 ## Configuration
 
-| Environment variable | Default | Purpose |
+| Environment variable | Default | Description |
 |---|---|---|
-| `OLLAMA_MODEL` | `qwen2.5:3b` | model used by the text agent |
-| `OLLAMA_URL` | `http://localhost:11434` | Ollama server address |
+| `OLLAMA_MODEL` | `qwen2.5:3b` | Model used by the text agent |
+| `OLLAMA_URL` | `http://localhost:11434` | Address of the Ollama server |
+
+## Limitations
+
+- **The combined decision has no measured accuracy.** No public dataset links the photo, report and policy data of the same claim, so the decision rules are design choices rather than a trained model.
+- The image model reaches 71% accuracy on three classes and is weakest on the *moderate* class.
+- The tabular model has low precision (13%), and the dataset is a benchmark with limited signal; its results should not be read as real-world performance.
+- The text dataset has only 73 fraudulent claims and showed no learnable signal. The text agent relies on a small local LLM that can misread a report, which is why its red flags are informational only.
+- This is an academic prototype. Fraud decisions must remain with a human reviewer.
 
 ## Troubleshooting
 
-- **`... is a Git LFS pointer, not the real model`**: run `git lfs pull`.
-- **Text agent shows `unavailable`**: start Ollama (`ollama serve`) and check `ollama list` contains the model.
-- **`ModuleNotFoundError: src`**: run commands from the project root.
+| Symptom | Fix |
+|---|---|
+| `... is a Git LFS pointer, not the real model` | Run `git lfs pull` |
+| Text agent reports `unavailable` | Start Ollama and check that `ollama list` shows `qwen2.5:3b` |
+| `ModuleNotFoundError: src` | Run all commands from the project root |
+
+## Author
+
+Guerd Soumia. Academic project: *Decentralised Insurance Fraud Detection*.
