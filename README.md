@@ -9,10 +9,10 @@ A multi-agent system that audits car insurance claims by combining three indepen
 
 The system is designed as a **triage tool**: it prioritises claims for human review and does not make final fraud determinations.
 
-## 🚀 Live Demo
+##  Live Demo
 
 **You can access the deployed Streamlit interface here:**
-👉 **[https://insurance-fraud-agents.streamlit.app/](https://insurance-fraud-agents.streamlit.app/)**
+ **[https://insurance-fraud-agents.streamlit.app/](https://insurance-fraud-agents.streamlit.app/)**
 
 > ⚠️ **Important Note for Testing the Live Demo:** 
 > The interface is deployed on Streamlit Cloud, but the Text Agent (Transformer) uses a local Large Language Model for privacy. To test the LLM agent, you **must have [Ollama](https://ollama.com/) running on your computer** with the model pulled (`ollama pull qwen2.5:3b`). 
