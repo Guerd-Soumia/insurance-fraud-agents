@@ -34,7 +34,7 @@ flowchart LR
 |---|---|---|---|
 | `CNNAgent` | Photo of the vehicle | MobileNetV2 (transfer learning) | Damage severity: minor, moderate or severe, with class probabilities |
 | `TransformerAgent` | Free-text claim report | Local transformer LLM (`qwen2.5:3b` via Ollama) | Claimed severity and any red flags, as validated JSON |
-| `RandomForestAgent` | 32 policy and claim fields | Random Forest | Fraud probability |
+| `RandomForestAgent` | 31 policy and claim fields | Random Forest | Fraud probability |
 
 Each agent lives in its own module under `src/agents/`.
 

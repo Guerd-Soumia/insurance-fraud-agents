@@ -16,7 +16,7 @@ import json
 
 from src.pipeline import Claim, analyze_claim
 
-# Real claim from fraud_oracle.csv that the Random Forest scores at about 23.5%
+# Example claim based on fraud_oracle.csv that the Random Forest scores at about 23.5%
 # (just above the 23% threshold), so the tabular agent flags it.
 HIGH_RISK_TABULAR = {
     "Month": "Dec", "WeekOfMonth": 2, "DayOfWeek": "Monday", "Make": "Honda",
@@ -31,7 +31,7 @@ HIGH_RISK_TABULAR = {
     "NumberOfCars": "1 vehicle", "Year": 1995, "BasePolicy": "Collision",
 }
 
-# Row 1433 of fraud_oracle.csv: not fraud, fraud probability 0.0 for the model.
+# Row index 1433 (0-based) of fraud_oracle.csv: not fraud, fraud probability 0.0 for the model.
 LOW_RISK_TABULAR = {
     "Month": "Jul", "WeekOfMonth": 4, "DayOfWeek": "Thursday", "Make": "Pontiac",
     "AccidentArea": "Urban", "DayOfWeekClaimed": "Thursday", "MonthClaimed": "Jul",
