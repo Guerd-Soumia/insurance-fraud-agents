@@ -1,8 +1,4 @@
-Here is the raw Markdown code exactly as it should be saved in your `README.md` file. 
 
-Click the **Copy** button in the top-right corner of the box below, open your `README.md` file, and paste it in.
-
-```markdown
 # 🛡️ Insurance Fraud Agents
 
 ##  Project Overview
