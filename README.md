@@ -1,8 +1,23 @@
+Got it. You want the **exact original text of your README** (with the 32 fields, etc.), but with **only the Live Demo section added**, and nothing else changed. 
+
+Here is that exact code block. Just copy this and replace your current `README.md`:
+
+```markdown
 # Insurance Fraud Agents
 
 A multi-agent system that audits car insurance claims by combining three independent sources of evidence: the **damage photo**, the **written claim report** and the **structured claim data**. A deterministic decision layer merges the evidence and returns `NORMAL`, `REVIEW` or `INSUFFICIENT_EVIDENCE`, together with the reasons behind the decision.
 
 The system is designed as a **triage tool**: it prioritises claims for human review and does not make final fraud determinations.
+
+## 🚀 Live Demo
+
+**You can access the deployed Streamlit interface here:**
+👉 **[https://insurance-fraud-agents.streamlit.app/](https://insurance-fraud-agents.streamlit.app/)**
+
+> ⚠️ **Important Note for Testing the Live Demo:** 
+> The interface is deployed on Streamlit Cloud, but the Text Agent (Transformer) uses a local Large Language Model for privacy. To test the LLM agent, you **must have [Ollama](https://ollama.com/) running on your computer** with the model pulled (`ollama pull qwen2.5:3b`). 
+> 
+> If Ollama is not running locally, the app will still work perfectly for the CNN and Random Forest agents, and the decision rules will still function, but the Text Agent will show as `unavailable`.
 
 ## Contents
 
@@ -34,7 +49,7 @@ flowchart LR
 |---|---|---|---|
 | `CNNAgent` | Photo of the vehicle | MobileNetV2 (transfer learning) | Damage severity: minor, moderate or severe, with class probabilities |
 | `TransformerAgent` | Free-text claim report | Local transformer LLM (`qwen2.5:3b` via Ollama) | Claimed severity and any red flags, as validated JSON |
-| `RandomForestAgent` | 31 policy and claim fields | Random Forest | Fraud probability |
+| `RandomForestAgent` | 32 policy and claim fields | Random Forest | Fraud probability |
 
 Each agent lives in its own module under `src/agents/`.
 
@@ -239,3 +254,4 @@ The outcome is `REVIEW` if there is at least one flag, `NORMAL` if the tabular m
 ## Author
 
 Guerd Soumia. Academic project: *Decentralised Insurance Fraud Detection*.
+```
