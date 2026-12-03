@@ -3,7 +3,8 @@ import json
 
 from src.agents.base import AgentMessage, Blackboard
 from src.agents.decision import decide
-from src.agents.evidence import TabularAgent, TextAgent
+from src.agents.random_forest_agent import RandomForestAgent
+from src.agents.transformer_agent import TransformerAgent
 from src.pipeline import Claim, analyze_claim
 
 
@@ -15,15 +16,15 @@ def board_with(**messages):
 
 
 def tab(score, threshold=0.23):
-    return AgentMessage("tabular", score=score, payload={"prediction": "x", "threshold": threshold})
+    return AgentMessage("random_forest", score=score, payload={"prediction": "x", "threshold": threshold})
 
 
 def img(level, name):
-    return AgentMessage("image", score=0.9, payload={"severity": name, "severity_level": level})
+    return AgentMessage("cnn", score=0.9, payload={"severity": name, "severity_level": level})
 
 
 def txt(level, name, flags=()):
-    return AgentMessage("text", payload={"claimed_severity": name, "claimed_level": level,
+    return AgentMessage("transformer", payload={"claimed_severity": name, "claimed_level": level,
                                          "red_flags": list(flags), "summary": ""})
 
 
@@ -33,7 +34,7 @@ def gone(name):
 
 # ---- decision rules
 def test_high_tabular_probability_means_review():
-    assert decide(board_with(t=tab(0.6), i=gone("image"), x=gone("text")))["decision"] == "REVIEW"
+    assert decide(board_with(t=tab(0.6), i=gone("cnn"), x=gone("transformer")))["decision"] == "REVIEW"
 
 
 def test_low_probability_and_no_conflict_is_normal():
@@ -51,18 +52,18 @@ def test_one_level_gap_is_only_a_note():
 
 
 def test_without_tabular_and_no_flags_is_insufficient_evidence():
-    result = decide(board_with(t=gone("tabular"), i=img(1, "moderate"), x=txt(1, "moderate")))
+    result = decide(board_with(t=gone("random_forest"), i=img(1, "moderate"), x=txt(1, "moderate")))
     assert result["decision"] == "INSUFFICIENT_EVIDENCE"
 
 
 def test_nothing_available_is_insufficient_evidence():
-    result = decide(board_with(t=gone("tabular"), i=gone("image"), x=gone("text")))
+    result = decide(board_with(t=gone("random_forest"), i=gone("cnn"), x=gone("transformer")))
     assert result["decision"] == "INSUFFICIENT_EVIDENCE"
-    assert set(result["missing"]) == {"image", "text", "tabular"}
+    assert set(result["missing"]) == {"cnn", "transformer", "random_forest"}
 
 
 def test_llm_red_flags_never_decide_alone():
-    result = decide(board_with(t=tab(0.05), i=gone("image"), x=txt(1, "moderate", ["vague story"])))
+    result = decide(board_with(t=tab(0.05), i=gone("cnn"), x=txt(1, "moderate", ["vague story"])))
     assert result["decision"] == "NORMAL"
     assert any("vague story" in note for note in result["notes"])
 
@@ -71,37 +72,37 @@ def test_unknown_claimed_severity_does_not_crash():
     assert decide(board_with(t=tab(0.05), i=img(2, "severe"), x=txt(None, "unknown")))["decision"] == "NORMAL"
 
 
-# ---- text agent (fake LLM)
+# ---- transformer agent (fake LLM)
 def run_text(reply):
-    return TextAgent(call=lambda system, user: reply).run(Claim(description="rear bumper dented"))
+    return TransformerAgent(call=lambda system, user: reply).run(Claim(description="rear bumper dented"))
 
 
-def test_text_agent_accepts_valid_json():
+def test_transformer_agent_accepts_valid_json():
     msg = run_text(json.dumps({"claimed_severity": "Minor", "red_flags": [], "summary": "ok"}))
     assert msg.status == "ok" and msg.payload["claimed_level"] == 0
 
 
-def test_text_agent_rejects_broken_json():
+def test_transformer_agent_rejects_broken_json():
     assert run_text("this is not json").status == "unavailable"
 
 
-def test_text_agent_rejects_invalid_severity():
+def test_transformer_agent_rejects_invalid_severity():
     assert run_text(json.dumps({"claimed_severity": "catastrophic", "red_flags": []})).status == "unavailable"
 
 
-def test_text_agent_survives_llm_being_down():
+def test_transformer_agent_survives_llm_being_down():
     def boom(system, user):
         raise ConnectionError("ollama not running")
-    assert TextAgent(call=boom).run(Claim(description="x")).status == "unavailable"
+    assert TransformerAgent(call=boom).run(Claim(description="x")).status == "unavailable"
 
 
-def test_text_agent_needs_a_description():
-    assert TextAgent(call=lambda s, u: "{}").run(Claim(description="  ")).status == "unavailable"
+def test_transformer_agent_needs_a_description():
+    assert TransformerAgent(call=lambda s, u: "{}").run(Claim(description="  ")).status == "unavailable"
 
 
 # ---- other agents and the pipeline
-def test_tabular_agent_without_features_is_unavailable():
-    assert TabularAgent().run(Claim()).status == "unavailable"
+def test_random_forest_agent_without_features_is_unavailable():
+    assert RandomForestAgent().run(Claim()).status == "unavailable"
 
 
 def test_pipeline_with_fake_agents():

@@ -77,7 +77,7 @@ def main() -> None:
     print("\nEvidence:")
     for name, ev in result["evidence"].items():
         detail = ev.get("explanation", ["-"])[0] if ev.get("explanation") else "-"
-        print(f"  {name:8s} [{ev['status']}] {detail}")
+        print(f"  {name:14s} [{ev['status']}] {detail}")
     if args.json:
         print("\nFull JSON:\n" + json.dumps(result, indent=2, default=str))
 
