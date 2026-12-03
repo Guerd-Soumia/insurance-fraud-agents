@@ -20,21 +20,23 @@ The system is designed as a **triage tool**: it prioritises claims for human rev
 
 ```mermaid
 flowchart LR
-    P[Damage photo] --> IA[Image agent<br/>MobileNetV2 CNN]
-    R[Claim report] --> TA[Text agent<br/>local LLM via Ollama]
-    D[Claim data] --> DA[Tabular agent<br/>Random Forest]
-    IA --> B[(Blackboard)]
+    P[Damage photo] --> CA[CNN agent<br/>MobileNetV2]
+    R[Claim report] --> TA[Transformer agent<br/>local LLM via Ollama]
+    D[Claim data] --> RA[Random Forest agent]
+    CA --> B[(Blackboard)]
     TA --> B
-    DA --> B
+    RA --> B
     B --> DL[Decision layer<br/>deterministic rules]
     DL --> O[NORMAL / REVIEW /<br/>INSUFFICIENT_EVIDENCE]
 ```
 
 | Agent | Input | Model | Output |
 |---|---|---|---|
-| Image | Photo of the vehicle | MobileNetV2 (transfer learning) | Damage severity: minor, moderate or severe, with class probabilities |
-| Text | Free-text claim report | Local LLM (`qwen2.5:3b` via Ollama) | Claimed severity and any red flags, as validated JSON |
-| Tabular | 32 policy and claim fields | Random Forest | Fraud probability |
+| `CNNAgent` | Photo of the vehicle | MobileNetV2 (transfer learning) | Damage severity: minor, moderate or severe, with class probabilities |
+| `TransformerAgent` | Free-text claim report | Local transformer LLM (`qwen2.5:3b` via Ollama) | Claimed severity and any red flags, as validated JSON |
+| `RandomForestAgent` | 32 policy and claim fields | Random Forest | Fraud probability |
+
+Each agent lives in its own module under `src/agents/`.
 
 Design principles:
 
@@ -102,9 +104,9 @@ Flags:
   - report claims minor damage but the photo shows severe
 
 Evidence:
-  image    [ok] photo shows severe damage (confidence 94%)
-  text     [ok] report claims minor damage
-  tabular  [ok] fraud probability 23.5% (threshold 23%)
+  cnn            [ok] photo shows severe damage (confidence 94%)
+  transformer    [ok] report claims minor damage
+  random_forest  [ok] fraud probability 23.5% (threshold 23%)
 ```
 
 Add `--json` to print the complete structured result.
@@ -181,7 +183,7 @@ The decision layer (`src/agents/decision.py`) applies three rules:
 | Rule | Behaviour |
 |---|---|
 | Tabular probability | If the fraud probability reaches the saved threshold, add a flag. The Random Forest is the only model trained on real fraud labels. |
-| Photo and report agreement | If claimed and observed severity differ by two levels or more, add a flag. A one-level difference is recorded as a note only. |
+| CNN and transformer agreement | If the severity claimed in the report and the severity observed in the photo differ by two levels or more, add a flag. A one-level difference is recorded as a note only. |
 | LLM red flags | Shown to the reviewer as notes and never used to decide, because small language models can invent them. |
 
 The outcome is `REVIEW` if there is at least one flag, `NORMAL` if the tabular model ran and found none, and `INSUFFICIENT_EVIDENCE` otherwise.
@@ -196,7 +198,10 @@ The outcome is `REVIEW` if there is at least one flag, `NORMAL` if the tabular m
 │   ├── pipeline.py              Claim dataclass and analyze_claim()
 │   ├── agents/
 │   │   ├── base.py              AgentMessage and Blackboard
-│   │   ├── evidence.py          Image, text and tabular agents
+│   │   ├── common.py            Helpers shared by the agents
+│   │   ├── cnn_agent.py         CNNAgent: damage severity from the photo
+│   │   ├── transformer_agent.py TransformerAgent: semantic analysis of the report
+│   │   ├── random_forest_agent.py  RandomForestAgent: fraud probability
 │   │   └── decision.py          Rule-based decision layer
 │   └── models/
 │       ├── train_tabular.py     Random Forest training
